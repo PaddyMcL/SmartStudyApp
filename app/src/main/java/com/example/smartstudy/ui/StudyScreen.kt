@@ -24,6 +24,7 @@ import com.example.smartstudy.ui.component.flashcardColors
 import com.example.smartstudy.viewmodel.FlashcardViewModel
 import kotlin.math.sqrt
 import kotlin.random.Random
+import kotlin.math.pow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,35 +48,64 @@ fun StudyScreen(
         isFlipped = false
     }
 
-// ---- SHAKE SENSOR ----
+// ---- SENSORS: SHAKE + GYROSCOPE ----
     val context = LocalContext.current
 
     DisposableEffect(context) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
 
         var lastShakeTime = 0L
-        val SHAKE_THRESHOLD_X = 15f       // higher value = less sensitive
-        val SHAKE_SLOP_MS = 800L          // ignore shakes closer than this (ms)
+        var lastFlipTime = 0L
+
+        val SHAKE_THRESHOLD = 12f
+        val FLIP_THRESHOLD = 6.5f
+        val SHAKE_SLOP_MS = 800L
+        val FLIP_SLOP_MS = 800L
+
+        var lastX = 0f
+        var lastY = 0f
+        var lastZ = 0f
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
                 event ?: return
+                val now = System.currentTimeMillis()
 
-                val x = event.values[0]
+                when (event.sensor.type) {
+                    Sensor.TYPE_ACCELEROMETER -> {
+                        val x = event.values[0]
+                        val y = event.values[1]
+                        val z = event.values[2]
 
-                // Only consider significant left-right acceleration
-                if (kotlin.math.abs(x) > SHAKE_THRESHOLD_X) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastShakeTime > SHAKE_SLOP_MS) {
-                        lastShakeTime = now
+                        val delta = sqrt((x - lastX).pow(2) + (y - lastY).pow(2) + (z - lastZ).pow(2))
+                        val deltaX = x - lastX
 
-                        if (displayedFlashcards.isNotEmpty()) {
-                            val shuffled = displayedFlashcards.toList().shuffled(Random(System.nanoTime()))
-                            displayedFlashcards.clear()
-                            displayedFlashcards.addAll(shuffled)
-                            index = 0
-                            isFlipped = false
+                        if (delta > SHAKE_THRESHOLD && kotlin.math.abs(deltaX) > kotlin.math.abs(y - lastY)
+                            && now - lastShakeTime > SHAKE_SLOP_MS
+                        ) {
+                            lastShakeTime = now
+                            if (displayedFlashcards.isNotEmpty()) {
+                                val shuffled = displayedFlashcards.toList().shuffled(Random(System.nanoTime()))
+                                displayedFlashcards.clear()
+                                displayedFlashcards.addAll(shuffled)
+                                index = 0
+                                isFlipped = false
+                            }
+                        }
+
+                        lastX = x
+                        lastY = y
+                        lastZ = z
+                    }
+
+                    Sensor.TYPE_GYROSCOPE -> {
+                        val rotationX = event.values[0]
+
+                        if (kotlin.math.abs(rotationX) > FLIP_THRESHOLD && now - lastFlipTime > FLIP_SLOP_MS) {
+                            lastFlipTime = now
+                            isFlipped = !isFlipped
                         }
                     }
                 }
@@ -85,13 +115,13 @@ fun StudyScreen(
         }
 
         sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_UI)
+        sensorManager.registerListener(listener, gyroSensor, SensorManager.SENSOR_DELAY_UI)
 
         onDispose {
             sensorManager.unregisterListener(listener)
         }
     }
-// ---- END SHAKE SENSOR ----
-
+// ---- END SENSORS ----
 
     Scaffold(
         topBar = {
